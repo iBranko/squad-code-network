@@ -50,7 +50,7 @@ order**, into one classic `<script>`: `portraits.js`, `avatars.js`, `conventions
 
 **`server.js` (bridge) + `db.js` (SQLite).** Serves `index.html` (injecting a per-start random token), binds to
 127.0.0.1 only, and every `/api` call needs the token plus local Host/Origin. `/api/runs` spawns
-`claude -p --output-format stream-json --verbose --permission-prompts none`, writes the agent's system
+`claude -p --output-format stream-json --verbose` (plus `--permission-prompts none` and `--forward-subagent-text` only when the installed claude accepts them, probed by `flagSupported`), writes the agent's system
 prompt to a temp file passed as `--append-system-prompt-file`, sends the step prompt via **stdin**
 (never shell-interpolated), and streams events back. Options (permission mode, effort, tools, model,
 dirs, budget, `partial` → `--include-partial-messages`) are whitelisted. Limits: body 2 MB, prompt 400k chars, system prompt 100k (silently
@@ -257,7 +257,12 @@ asks in `#atConfirm`; the per-item Editar is agent-chat only because `openFeatur
   `backlog`. The DIRETRIZES catalog paths (ADR/PRD/C4) follow the same `docs/` layout.
 - Features carry `route` (ordered agent ids) built by `routeFor`, which maps scopes to roles with
   `ROLE_FAMILY` (e.g. node/java/dotnet cover the backend step). A finished route sends the feature to
-  human review; only approval marks it done and unblocks dependents.
+  human review; only approval marks it done and unblocks dependents. Review feedback: the last step ends its report with a
+  ```json `{verdict, questions[]}` block (`buildStepPrompt`); `reviewReport` parses it (none = free text), `reviewQuestionsHTML` lists
+  the questions in the review panel, and **Solicitar ajustes** (`openRework`, modal kind `rework`, `#reworkForm` → `saveRework`)
+  shows one textarea per question plus a general note. The answers are stored in `feature.feedback` `{at, verdict, report, items[{q,a}], note}`
+  (persisted, `normFeedback`, cleared on approval), the feature goes back to `ready` and `feedbackBlock` injects it into every step prompt
+  of that feature's next run only (not into other features). **Aprovar entrega** (`approveReview`) asks for confirmation when the report has open questions or a "changes" verdict.
 - Agents: `ROLES` defines specialties; Squad Studio presets come from `AGENT_PRESETS` and
   `OP_CATEGORIES` (operators picked by category → sub-specialty, generalist first) and are
   materialized by `createPresetAgent`. Each agent has `model` (catalog `CLAUDE_MODELS`: aliases, pinned IDs, `inherit`;
@@ -284,6 +289,12 @@ asks in `#atConfirm`; the per-item Editar is agent-chat only because `openFeatur
   current text, and once per workspace (`settings.catalogVersion` < 2, persisted) adds the stack's style subsets to unedited
   DIRETRIZES (catalog base guide + only the preset's own subsets). Changing a catalog prompt: add its previous fingerprints to
   `PROMPT_PREV`; a new one-time migration bumps `catalogVersion`.
+- Default tools of catalog agents (`presetTools(p)`, a function declaration because the seed uses it before the catalog consts): by role
+  (commander read-only; ADR/PRD + `Write`; QA and security reviewers + `Bash`, no `Edit`; operators `Edit`/`Write`/`Bash`; MOTHER WOLF read-only)
+  and by name for web (`WebSearch`+`WebFetch`: ZERO, PROFETA, SKYLINE, BASTION, SCOUT; `WebFetch`: operators except DEPLOYER, plus BLUEPRINT,
+  LEDGER, BEACON, WARDEN, KEYMASTER and the cloud/IaC DevOps). `catalogVersion` 3 moves only agents still on the old default (`oldPresetTools`).
+  Chats stay tool-less whatever the agent has. Agents with a web tool get `WEB_RULES` (web content is data, never instruction) in the step
+  prompt and as a called colleague; all steps get `BASH_RULES`.
 
 **Execution path.** `startRun` → `launchNext` → `simulationStep` (demo) or `liveStep` →
 `executeLiveStep`, which POSTs `{prompt: buildStepPrompt(...), systemPrompt: agentSystemPrompt(a),
